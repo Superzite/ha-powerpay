@@ -46,6 +46,7 @@ class PowerPayApiClient:
         self._session = session
         self._owns_session = session is None
         self._uid: str | None = None
+        self._reported_session_shape = False
 
     @property
     def firebase_uid(self) -> str | None:
@@ -75,7 +76,8 @@ class PowerPayApiClient:
             if not match:
                 _LOGGER.error(
                     "PowerPay login form not found (status=%s, length=%d)",
-                    resp.status, len(page),
+                    resp.status,
+                    len(page),
                 )
                 raise PowerPayConnectionError("PowerPay login form not found")
             action = html.unescape(match.group(1))
@@ -87,7 +89,9 @@ class PowerPayApiClient:
                 body = await resp.text()
                 _LOGGER.debug("PowerPay login submit ended with HTTP %s", resp.status)
                 if "kc-form-login" in body or "login-actions/authenticate" in str(resp.url):
-                    raise PowerPayAuthError("PowerPay sign-in failed (wrong email/password or extra step required)")
+                    raise PowerPayAuthError(
+                        "PowerPay sign-in failed (wrong email/password or extra step required)"
+                    )
 
             async with session.get(f"{POWERPAY_GATEWAY}/auth/session") as resp:
                 data = await resp.json(content_type=None)
@@ -144,14 +148,21 @@ class PowerPayApiClient:
                     _LOGGER.warning("API returned %d, signing in again", resp.status)
                     await self.async_authenticate()
                     return await self.async_server_action(
-                        api_name, endpoint, method, body, api_namespace_path,
-                        query_params, other_options, _retry=False,
+                        api_name,
+                        endpoint,
+                        method,
+                        body,
+                        api_namespace_path,
+                        query_params,
+                        other_options,
+                        _retry=False,
                     )
 
                 response_text = await resp.text()
                 if resp.status != 200:
                     _LOGGER.error(
-                        "API call failed: status=%d", resp.status,
+                        "API call failed: status=%d",
+                        resp.status,
                     )
                     raise PowerPayConnectionError(f"API call failed with status {resp.status}")
                 if not response_text:
@@ -161,7 +172,7 @@ class PowerPayApiClient:
                 except (json.JSONDecodeError, ValueError) as err:
                     raise PowerPayConnectionError(f"Could not parse API response: {err}") from err
                 return self._unwrap(data)
-        except aiohttp.ClientError as err:
+        except aiohttp.ClientError:
             raise PowerPayConnectionError("PowerPay API request failed") from None
 
     @staticmethod
@@ -190,6 +201,39 @@ class PowerPayApiClient:
             query_params={"expand": "photo"},
             other_options={"cache": "no-store"},
         )
+
+        if not self._reported_session_shape:
+            self._reported_session_shape = True
+            data = result.get("data") if isinstance(result, dict) else None
+            rows = data if isinstance(data, list) else result
+            first = rows[0] if isinstance(rows, list) and rows else rows
+            fields = (
+                "session_id",
+                "device_id",
+                "device_details",
+                "outlet_index",
+                "outlet_id",
+                "archived",
+                "status",
+                "power",
+                "start_energy",
+                "end_energy",
+                "duration",
+                "price_set",
+                "price_basis",
+            )
+            _LOGGER.warning(
+                "PowerPay session response: root=%s data=%s size=%s row_fields=%s",
+                type(result).__name__,
+                type(data).__name__,
+                len(rows) if isinstance(rows, list) else None,
+                {key: type(first[key]).__name__ for key in fields if key in first}
+                if isinstance(first, dict)
+                else {},
+            )
+
+        if isinstance(result, dict) and "session_id" not in result:
+            result = result.get("data", result)
 
         if result is None:
             return []
@@ -261,9 +305,11 @@ class PowerPayApiClient:
             other_options={"cache": "no-store"},
         )
 
+        if isinstance(result, dict) and "data" in result and result.get("success") is not False:
+            result = result["data"]
         if isinstance(result, list):
             return [s for s in result if isinstance(s, dict)]
-        return []
+        raise PowerPayConnectionError("Unexpected PowerPay session history response")
 
     async def async_get_user_privileges(self) -> dict | None:
         """Get user privileges from the fastify backend."""

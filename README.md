@@ -47,6 +47,12 @@ To change settings later, use the 3-dot menu → **Reconfigure** on the integrat
 
 The integration polls PowerPay every **60 seconds** when a session is active, and every **5 minutes** when idle. You can adjust this in the integration's options (3-dot menu → **Configure**), with a range of 30–600 seconds.
 
+## Export session and payment history
+
+Press **Export session and payment history** on the **PowerPay Account** device. Home Assistant posts a notification with the path to a private ZIP in `/config/powerpay_exports/`. Retrieve the file from your Home Assistant configuration folder.
+
+The ZIP contains CSV files for sessions, tariff periods, session lines, invoices, payment lines, and available transactions. Exports use the account already configured in Home Assistant. Check `export.json` for any pagination limits reported during export.
+
 ## Sensors
 
 ### Per outlet (on the device)
