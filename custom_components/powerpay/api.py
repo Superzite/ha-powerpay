@@ -15,12 +15,14 @@ import time
 from typing import Any
 
 import aiohttp
+from yarl import URL
 
 from .const import API_TIMEOUT, POWERPAY_API_BASE, POWERPAY_FASTIFY_BASE, POWERPAY_GATEWAY
 
 _LOGGER = logging.getLogger(__name__)
 
 _FORM_RE = re.compile(r'<form[^>]*id="kc-form-login"[^>]*action="([^"]+)"')
+_SESSION_COOKIE = "__Host-pp_session"
 
 
 class PowerPayAuthError(Exception):
@@ -118,16 +120,32 @@ class PowerPayApiClient:
         query_params: dict[str, str] | None = None,
         other_options: dict | None = None,
         _retry: bool = True,
+        *,
+        reuse_session_only: bool = False,
     ) -> Any:
         """Call a PowerPay REST API endpoint with the session cookie.
 
         ``other_options`` is accepted for call-site compatibility only.
         """
-        session = await self._ensure_session()
-        if self._uid is None:
-            await self.async_authenticate()
-
         base = POWERPAY_FASTIFY_BASE if api_name == "fastify" else POWERPAY_API_BASE
+        url = f"{base}{api_namespace_path}"
+        if endpoint:
+            url += f"/{endpoint}"
+
+        if reuse_session_only:
+            session = self._session
+            if (
+                session is None
+                or session.closed
+                or not self._uid
+                or _SESSION_COOKIE not in session.cookie_jar.filter_cookies(URL(url))
+            ):
+                raise PowerPayConnectionError("No existing PowerPay session")
+        else:
+            session = await self._ensure_session()
+            if self._uid is None:
+                await self.async_authenticate()
+
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         if method.upper() in ("DELETE", "PATCH", "POST", "PUT"):
             headers["X-PowerPay-Request"] = "browser"
@@ -135,15 +153,19 @@ class PowerPayApiClient:
             headers["Origin"] = "https://app.powerpay.no"
             headers["Referer"] = "https://app.powerpay.no/"
 
-        url = f"{base}{api_namespace_path}"
-        if endpoint:
-            url += f"/{endpoint}"
         params = {k: str(v) for k, v in (query_params or {}).items() if v is not None}
 
         try:
             async with session.request(
-                method, url, headers=headers, params=params, json=body
+                method,
+                url,
+                headers=headers,
+                params=params,
+                json=body,
+                allow_redirects=not reuse_session_only,
             ) as resp:
+                if reuse_session_only and (resp.status in (401, 403) or 300 <= resp.status < 400):
+                    raise PowerPayConnectionError("Existing PowerPay session was rejected")
                 if resp.status in (401, 403) and _retry:
                     _LOGGER.warning("API returned %d, signing in again", resp.status)
                     await self.async_authenticate()
@@ -185,6 +207,25 @@ class PowerPayApiClient:
         return data
 
     # ---- High-level API methods ----
+
+    async def async_get_notifications(self) -> list[dict]:
+        """Read the same account notifications as the PowerPay web app."""
+        result = await self.async_server_action(
+            api_name="python",
+            endpoint="notifications",
+            query_params={"limit": "1000"},
+            reuse_session_only=True,
+        )
+        if isinstance(result, dict) and result.get("success") is not False:
+            result = result.get("data", result.get("notifications"))
+        if isinstance(result, list) and all(
+            isinstance(item, dict)
+            and isinstance(item.get("notification_id"), str)
+            and bool(item["notification_id"])
+            for item in result
+        ):
+            return result
+        raise PowerPayConnectionError("Unexpected PowerPay notifications response")
 
     async def async_get_active_sessions(self) -> list[dict]:
         """Get current (non-archived) sessions for the user.

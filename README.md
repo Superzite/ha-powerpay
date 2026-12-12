@@ -53,6 +53,12 @@ Press **Export session and payment history** on the **PowerPay Account** device.
 
 The ZIP contains CSV files for sessions, tariff periods, session lines, invoices, payment lines, and available transactions. Exports use the account already configured in Home Assistant. Check `export.json` for any pagination limits reported during export.
 
+### PowerPay notifications
+
+New PowerPay messages appear in Home Assistant's notification drawer. The first successful check records existing messages without displaying them. The **Notification check interval** on the PowerPay Account device defaults to 5 minutes and accepts 1–60 minutes.
+
+The notification check reuses the session established by the integration. If that session is missing or rejected, the check cannot start a new sign-in.
+
 ## Sensors
 
 ### Per outlet (on the device)

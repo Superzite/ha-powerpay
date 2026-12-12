@@ -54,6 +54,9 @@
     "binary_sensor": {
       "outlet_active": { "name": "Uttak aktivt" }
     },
+    "number": {
+      "notification_interval": { "name": "Intervall for varselsjekk" }
+    },
     "button": {
       "export_history": { "name": "Eksporter økt- og betalingshistorikk" }
     },

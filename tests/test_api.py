@@ -5,10 +5,12 @@ from __future__ import annotations
 import re
 from inspect import signature
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from aiohttp import ClientResponse
 from aioresponses import aioresponses
+from yarl import URL
 
 from custom_components.powerpay.api import (
     PowerPayApiClient,
@@ -122,6 +124,43 @@ class TestGatewayAuth:
             with pytest.raises(PowerPayAuthError, match="PowerPay sign-in failed"):
                 await api_client.async_authenticate()
         await api_client.async_close()
+
+
+class TestNotificationReads:
+    """The background notification check may use an existing session only."""
+
+    async def test_without_session_does_not_sign_in(self, api_client, monkeypatch):
+        sign_in = AsyncMock()
+        monkeypatch.setattr(api_client, "async_authenticate", sign_in)
+
+        with pytest.raises(PowerPayConnectionError, match="No existing PowerPay session"):
+            await api_client.async_get_notifications()
+
+        sign_in.assert_not_awaited()
+
+    @pytest.mark.parametrize("status", [200, 302, 401, 403])
+    async def test_never_reauthenticates_or_follows_a_login_redirect(
+        self, status, authed_client, monkeypatch
+    ):
+        session = await authed_client._ensure_session()
+        session.cookie_jar.update_cookies(
+            {"__Host-pp_session": "test-session"}, response_url=URL(POWERPAY_GATEWAY)
+        )
+        sign_in = AsyncMock()
+        monkeypatch.setattr(authed_client, "async_authenticate", sign_in)
+        rows = [{"notification_id": "notice", "description": "Payment cancelled"}]
+        url = f"{POWERPAY_API_BASE}/enduser/notifications?limit=1000"
+
+        with aioresponses() as responses:
+            responses.get(url, status=status, payload=rows, headers={"Location": LOGIN_ACTION})
+            if status == 200:
+                assert await authed_client.async_get_notifications() == rows
+            else:
+                with pytest.raises(PowerPayConnectionError, match="session was rejected"):
+                    await authed_client.async_get_notifications()
+            assert len(responses.requests) == 1
+
+        sign_in.assert_not_awaited()
 
 
 class TestUnwrap:

@@ -77,6 +77,9 @@
       "active_sessions": { "name": "Active sessions" }
     },
     "binary_sensor": { "outlet_active": { "name": "Outlet active" } },
+    "number": {
+      "notification_interval": { "name": "Notification check interval" }
+    },
     "button": {
       "export_history": { "name": "Export session and payment history" }
     },
