@@ -1,0 +1,22 @@
+name: Publish PowerPay 0.11.0-beta.1
+on:
+  push:
+    tags:
+      - v0.11.0-beta.1
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.repository == 'Superzite/ha-powerpay'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the beta release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --prerelease --latest=false --title "PowerPay 0.11.0-beta.1" \
+            --notes "Preview of PowerPay notification forwarding for Home Assistant. Includes a configurable notification check interval and reuses the integration's existing sign-in. In HACS, enable prereleases for PowerPay and choose this version under Redownload. Restart Home Assistant after installation."
